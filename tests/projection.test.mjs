@@ -94,19 +94,46 @@ test('two models stay in separate buckets', () => {
   assert.equal(Object.keys(state.view.routes).length, 2)
 })
 
-test('a retried attempt keeps the first token of the replaced attempt', () => {
+test('a retried attempt restarts at its own first token', () => {
   const unit = registeredUnit()
   const state = foldAll(unit, [
     header('deepseek', 'model-a', 1000),
     stepStart(1, 1, 1000),
     attempt(1, 1, [rawChunk(1200, { type: 'text-delta', index: 0, text: 'x' })], 1300),
     event('llm/retry-started', { turn: 1, step: 1 }, 1300),
-    header('deepseek', 'model-a', 1400),
+    attempt(1, 1, [rawChunk(1500, { type: 'text-delta', index: 0, text: 'y' })], 1500),
     settle(1, 1, 50, 1600),
   ])
   const bucket = state.view.routes[JSON.stringify(['deepseek', 'model-a'])]
   assert.equal(bucket.outputTokens, 50)
-  assert.equal(bucket.decodeMs, 400, 'decode starts at the first token, across the replaced attempt')
+  assert.equal(bucket.decodeMs, 100, 'decode starts at the retry attempt first token, not the failed one')
+})
+
+test('a retry attempt alone resets the decode clock', () => {
+  const unit = registeredUnit()
+  const state = foldAll(unit, [
+    header('deepseek', 'model-a', 1000),
+    stepStart(1, 1, 1000),
+    attempt(1, 1, [rawChunk(1200, { type: 'text-delta', index: 0, text: 'x' })], 1300),
+    attempt(1, 1, [rawChunk(1500, { type: 'text-delta', index: 0, text: 'y' })], 1500),
+    settle(1, 1, 50, 1600),
+  ])
+  const bucket = state.view.routes[JSON.stringify(['deepseek', 'model-a'])]
+  assert.equal(bucket.decodeMs, 100, 'the second attempt overrides the failed attempt clock even without a retry event')
+})
+
+test('a retry that emits no token uses the final message stream', () => {
+  const unit = registeredUnit()
+  const state = foldAll(unit, [
+    header('deepseek', 'model-a', 1000),
+    stepStart(1, 1, 1000),
+    attempt(1, 1, [rawChunk(1200, { type: 'text-delta', index: 0, text: 'x' })], 1300),
+    event('llm/retry-started', { turn: 1, step: 1 }, 1300),
+    settle(1, 1, 50, 2600, [rawChunk(1900, { type: 'text-delta', index: 0, text: 'y' })]),
+  ])
+  const bucket = state.view.routes[JSON.stringify(['deepseek', 'model-a'])]
+  assert.equal(bucket.outputTokens, 50)
+  assert.equal(bucket.decodeMs, 700, 'retry wait and second prefill are excluded')
 })
 
 test('a retried step without a new header keeps its route', () => {
@@ -116,11 +143,24 @@ test('a retried step without a new header keeps its route', () => {
     stepStart(1, 1, 1000),
     attempt(1, 1, [rawChunk(1200, { type: 'text-delta', index: 0, text: 'x' })], 1300),
     event('llm/retry-started', { turn: 1, step: 1 }, 1300),
+    attempt(1, 1, [rawChunk(1500, { type: 'text-delta', index: 0, text: 'y' })], 1500),
     settle(1, 1, 50, 1600),
   ])
   const bucket = state.view.routes[JSON.stringify(['deepseek', 'model-a'])]
   assert.equal(bucket.outputTokens, 50, 'an unchanged route reuses the last request header')
-  assert.equal(bucket.decodeMs, 400)
+  assert.equal(bucket.decodeMs, 100)
+})
+
+test('prefill before the first token is excluded from decode time', () => {
+  const unit = registeredUnit()
+  const state = foldAll(unit, [
+    header('deepseek', 'model-a', 1000),
+    stepStart(1, 1, 1000),
+    settle(1, 1, 100, 3100, [rawChunk(2100, { type: 'text-delta', index: 0, text: 'x' })]),
+  ])
+  const bucket = state.view.routes[JSON.stringify(['deepseek', 'model-a'])]
+  assert.equal(bucket.outputTokens, 100)
+  assert.equal(bucket.decodeMs, 1000, 'step start 1000 -> first token 2100 is prefill, not decode')
 })
 
 test('steps without usage or without a token delta add nothing', () => {

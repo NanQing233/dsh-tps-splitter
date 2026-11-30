@@ -207,14 +207,25 @@ function fold(state, event) {
         },
       }
     case 'assistant/attempt': {
-      // A failed attempt still records its stream; its first token starts the
-      // decode clock that the retried attempt inherits, as the shipped fold does.
+      // Each attempt owns its decode clock. A failed attempt's first token must
+      // not leak into the retry's decode window: otherwise retry wait and the
+      // next attempt's prefill are counted as decode time.
       const open = state.open
       if (open === null || open.turn !== event.data.turn || open.step !== event.data.step) return state
-      if (open.firstTokenTime !== null) return state
-      const first = streamFirstTokenTime(event.data.stream)
-      if (first === undefined) return state
+      const first = streamFirstTokenTime(event.data.stream) ?? null
+      if (open.firstTokenTime === first) return state
       return { ...state, open: { ...open, firstTokenTime: first } }
+    }
+    case 'llm/retry-started': {
+      // The next attempt starts a new decode window; the final message falls
+      // back to its own stream's first token when this retry never emits one.
+      const open = state.open
+      if (open === null) return state
+      const data = event.data === null || typeof event.data !== 'object' ? {} : event.data
+      if (data.turn !== undefined && open.turn !== data.turn) return state
+      if (data.step !== undefined && open.step !== data.step) return state
+      if (open.firstTokenTime === null) return state
+      return { ...state, open: { ...open, firstTokenTime: null } }
     }
     case 'assistant/message': {
       const open = state.open
