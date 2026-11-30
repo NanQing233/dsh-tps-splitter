@@ -33,8 +33,6 @@ The Host half registers a `modelSpeed` session projection: it pins the current r
 
 - Only settled steps are counted; in-flight instantaneous speed is not shown.
 - A retry starts a fresh decode clock at its own first token; retry wait and the next attempt's prefill are excluded.
-- A model that has never produced output in this session has no speed reading.
-- Turn/step counts, model/tool time, and TTFT in the stats dialog remain session-wide.
 
 ## License
 
