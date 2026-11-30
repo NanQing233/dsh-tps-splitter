@@ -1,6 +1,6 @@
 {
   "name": "dsh-tps-splitter",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Splits DeepSeek Harness's native session-wide tok/s calculation into per-model readings.",
   "type": "module",
   "license": "MIT",
